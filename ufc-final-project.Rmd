@@ -1,0 +1,563 @@
+---
+title: "Analyzing UFC Data"
+subtitle: "End-Term Assignment"
+author: "Máté Miklós"
+date: "December 2026"
+output:
+  html_document:
+    theme: flatly
+    highlight: tango
+    toc: true
+    toc_float: true
+    number_sections: true
+---
+
+# Analyzing the UFC Data - End Term Assignment
+
+## Data import
+
+```{r setup}
+
+knitr::opts_chunk$set(echo = TRUE)
+
+library(tidyverse)
+
+tuesdata <- tidytuesdayR::tt_load('2026-07-07')
+
+ufc_athletes <- tuesdata$ufc_athletes
+ufc_fights <- tuesdata$ufc_fights
+ufc_rankings_dataset <- tuesdata$ufc_rankings_dataset
+ufcstats_data <- tuesdata$ufcstats_data
+ultimate_ufc_dataset <- tuesdata$ultimate_ufc_dataset
+
+```
+
+## Data exploration
+
+```{r}
+
+glimpse(ultimate_ufc_dataset)
+
+glimpse(ufc_athletes)
+
+glimpse(ufc_fights)
+
+glimpse (ufc_rankings_dataset)
+
+glimpse (ufcstats_data)
+
+summary(ufc_athletes)
+
+```
+
+### Observations:
+Unlike some other tidytuesday projects, the UFC dataset contains 5 different datasets.Based on the first preliminary observations it is clear that each of these individual datasets could be used for different purposes. However for my individual questions the ufc_athletes and ultimate_ufc_dataset would be the most suitables to use, so I aim to use mainly these two datasets in my project.
+
+## Research Questions
+
+### 1. Does offense or defense matter more for a successful career?
+
+### 2. Can fighting styles be connected to success?
+
+### 3. Does youth or experience matter more for winning a fight?
+
+## Data cleaning
+
+### Cleaning ufc_athletes
+
+```{r}
+
+athletes_clean <- ufc_athletes %>%
+  select(name, weight_class, reach, status, age, height, weight, fighting_style, sig_str_landed, sig_str_absorbed, takedown_avg, submission_avg, sig_str_defense, takedown_defense, knockdown_avg, wins, losses, draws)
+
+colSums(is.na(athletes_clean))
+
+summary(athletes_clean)
+
+# Based on the summary some 0 values need to be set to NA and it is clear that the knockdown_avg variable seems to have some extreme outliers.
+
+athletes_clean <- athletes_clean %>%
+  mutate(
+    height = na_if(height, 0),
+    weight = na_if(weight, 0)
+    )
+
+athletes_clean %>%
+  arrange(desc(knockdown_avg)) %>%
+  select(name, wins, losses, draws, knockdown_avg) %>%
+  head(10)
+
+  
+ggplot(athletes_clean, aes(knockdown_avg)) +
+  geom_histogram(bins = 50) +
+  theme_minimal()
+
+# After visualisation it is clear that the knockdown_avg is extremely right-skewed.
+```
+
+```{r}
+
+# Calculating win rate and total no. of fights
+
+athletes_clean <- athletes_clean %>%
+  mutate(total_fights = wins + losses + draws,
+         win_rate = wins / total_fights)
+
+summary(athletes_clean$total_fights)
+summary(athletes_clean$win_rate)
+
+# Visualising the spread
+
+ggplot(athletes_clean, aes(total_fights)) +
+  geom_histogram(binwidth = 5) +
+  theme_minimal()
+  
+# Checking the amount of short career fighters
+
+sum(athletes_clean$total_fights < 5)
+sum(athletes_clean$total_fights < 10)
+
+eligible_athletes <- athletes_clean %>%
+  filter(total_fights >= 5)
+
+count(eligible_athletes)
+
+```
+
+### Cleaning ultimate_ufc_dataset
+
+```{r}
+
+clean_ultimate <- ultimate_ufc_dataset %>%
+  select(r_fighter, b_fighter, date, winner, gender, weight_class, r_age, b_age, age_dif, r_wins, b_wins, r_losses, b_losses, r_draw, b_draw, r_total_rounds_fought, b_total_rounds_fought, r_current_win_streak, b_current_win_streak, r_current_lose_streak, b_current_lose_streak, r_total_title_bouts, b_total_title_bouts, r_odds, b_odds)
+
+summary(clean_ultimate)
+colSums(is.na(clean_ultimate))
+table(clean_ultimate$winner)
+
+# Some interesting details seem to underline a pattern that the Red corner is usually the favorite. 
+
+clean_ultimate <- clean_ultimate %>%
+  filter(winner %in% c("Red", "Blue"))
+
+table(clean_ultimate$winner)
+
+table(clean_ultimate$r_total_rounds_fought)
+
+# Based on the table there is one possible outlier that can also be an error. 
+
+clean_ultimate %>%
+  filter(r_total_rounds_fought == 448) %>%
+  select(r_fighter, date, r_wins, r_losses)
+
+# Bsed on the checking it is clearly an error. Therefore I am setting this value to NA.
+
+clean_ultimate <- clean_ultimate %>%
+  mutate(r_total_rounds_fought = na_if(r_total_rounds_fought, 448))
+
+table(clean_ultimate$r_total_rounds_fought)
+  
+```
+
+```{r}
+# creating a variable for experience difference
+
+table(clean_ultimate$age_dif ==
+        clean_ultimate$r_age - clean_ultimate$b_age) 
+
+# some error in the age difference variable
+
+clean_ultimate <- clean_ultimate %>%
+  mutate(age_dif = r_age - b_age)
+
+table(clean_ultimate$age_dif ==
+        clean_ultimate$r_age - clean_ultimate$b_age)
+
+# creating the experience variables
+
+clean_ultimate <- clean_ultimate %>%
+  mutate(r_experience = r_wins + r_losses + r_draw,
+         b_experience = b_wins + b_losses + b_draw,
+         experience_dif = r_experience - b_experience)
+
+summary(clean_ultimate$experience_dif)
+summary(clean_ultimate$age_dif)
+
+clean_ultimate <- clean_ultimate %>%
+  mutate(rounds_dif = r_total_rounds_fought - b_total_rounds_fought)
+
+summary(clean_ultimate$rounds_dif)
+
+
+
+
+
+```
+
+
+
+## Exploratory Data Analysis
+
+### Predictors of success
+
+```{r}
+# Predictors of success?
+
+ggplot(eligible_athletes, aes(sig_str_landed, win_rate)) +
+  geom_point(alpha = 0.3, na.rm = TRUE) +
+  geom_smooth(method = "lm", na.rm = TRUE) +
+  theme_minimal() +
+  labs(
+    title = "Significant strikes and career success",
+    x = "Significant strikes landed per minute",
+    y = "Win rate"
+  )
+  
+ggplot(eligible_athletes, aes(sig_str_absorbed, win_rate)) +
+  geom_point(alpha = 0.3, na.rm = TRUE) +
+  geom_smooth(method = "lm", na.rm = TRUE) +
+  theme_minimal() +
+  labs(
+    title = "Significant strikes absorbed and career success",
+    x = "Significant strikes absorbed per minute",
+    y = "Win rate"
+  )
+
+# After visualising trends in connection with strikes absorbed and landed let's calculate the correlation for some potential predictors.
+
+cor(eligible_athletes$sig_str_landed,
+    eligible_athletes$win_rate,
+    use = "complete.obs")
+
+cor(eligible_athletes$sig_str_absorbed,
+    eligible_athletes$win_rate,
+    use = "complete.obs")
+
+cor(eligible_athletes$sig_str_defense,
+    eligible_athletes$win_rate,
+    use = "complete.obs")
+
+cor(eligible_athletes$takedown_avg,
+    eligible_athletes$win_rate,
+    use = "complete.obs")
+
+cor(eligible_athletes$takedown_defense,
+    eligible_athletes$win_rate,
+    use = "complete.obs")
+
+cor(eligible_athletes$submission_avg,
+    eligible_athletes$win_rate,
+    use = "complete.obs")
+
+cor(eligible_athletes$knockdown_avg,
+    eligible_athletes$win_rate,
+    use = "complete.obs")
+```
+
+### Fighting styles
+
+```{r}
+
+#Fighting stlye makes difference?
+
+table(eligible_athletes$fighting_style)
+
+eligible_athletes <- eligible_athletes %>%
+  mutate(fighting_style = recode(fighting_style,
+                                 "Boxer" = "Boxing",
+                                 "Wrestler" = "Wrestling",
+                                 "Kung-Fu" = "Kung Fu"))
+
+# Note: Lots of NAs and relatively high no. of categories -> new variable maybe required.
+
+eligible_athletes <- eligible_athletes %>%
+  mutate(style_group = case_when(
+    fighting_style %in% c("Grappler", "Wrestling", "Judo", "Brazilian Jiu-Jitsu", "Jiu-Jitsu", "Sambo") ~ "Grapple_all",
+    
+    fighting_style %in% c("Boxing", "Brawler", "Karate", "Kickboxer", "Kung Fu", "Muay Thai", "Striker", "Taekwondo") ~ "Striker_all",
+  
+      TRUE ~ fighting_style
+  ))
+
+table(eligible_athletes$style_group)
+
+# Now we have four different and relatively large groups of different fighting styles.
+
+eligible_athletes %>%
+  filter(!is.na(style_group)) %>%
+ggplot(aes(style_group, win_rate)) +
+  geom_boxplot() +
+  theme_minimal() +
+  labs ()
+
+eligible_athletes %>%
+  filter(!is.na(fighting_style)) %>%
+ggplot(aes(fct_reorder(fighting_style, win_rate), win_rate)) +
+  geom_boxplot() +
+  coord_flip()
+  theme_minimal() +
+  labs ()
+
+# After visualising the win rate of different style groups and individual styles let's check the Kung Fu athletes
+  
+eligible_athletes %>%
+  filter(fighting_style == "Kung Fu") %>%
+  select(name, wins, losses, draws, total_fights, win_rate) %>%
+  arrange(desc(win_rate))
+
+# Note: Although labelled as Kung Fu fighters, some of these fighters are known for other fighting styles.
+
+```
+
+### Experience or Youth
+
+```{r}
+# plotting age in the context of winning
+
+ggplot(clean_ultimate, aes(winner, age_dif)) +
+  geom_boxplot() +
+  theme_minimal()
+
+# plotting experience in the context of winning
+
+ggplot(clean_ultimate, aes(winner, experience_dif)) +
+  geom_boxplot() +
+  theme_minimal()
+
+# age might be in a more connected relation to winning than experience -> what about rounds in the octagon?
+
+ggplot(clean_ultimate, aes(winner, rounds_dif)) +
+  geom_boxplot() +
+  theme_minimal()
+
+# possibly overlapping variables, age seems to be the most useful still, let's check the exact correlation between them.
+
+cor(clean_ultimate$age_dif,
+    clean_ultimate$experience_dif)
+
+cor(clean_ultimate$age_dif,
+    clean_ultimate$rounds_dif,
+    use = "complete.obs")
+
+cor(clean_ultimate$rounds_dif,
+    clean_ultimate$experience_dif,
+    use = "complete.obs")
+
+# experience_dif I will keep
+
+```
+
+```{r}
+# fight outcomes and age
+
+table(clean_ultimate$age_dif, clean_ultimate$winner)
+
+# one of the most interesting trends in this observation is that red corner fighters seem to lose more often when they are at least 6 years older than their opponents. Let's look at the exact percentages.
+
+prop.table(table(clean_ultimate$age_dif, clean_ultimate$winner), margin = 1) *100
+
+# visualising the ratio
+
+ggplot(clean_ultimate, aes(age_dif, fill = winner)) +
+  geom_bar(position = "fill") +
+  scale_fill_manual(values = c("Blue" = "skyblue", "Red" = "salmon")) +
+  theme_minimal() +
+  labs(x = "Age difference", y = "Win proportion")
+
+# fight outcomes and expereince
+
+table(clean_ultimate$experience_dif, clean_ultimate$winner)
+
+prop.table(table(clean_ultimate$experience_dif, clean_ultimate$winner), margin = 1) *100
+
+ggplot(clean_ultimate, aes(experience_dif, fill = winner)) +
+  geom_bar(position = "fill") +
+  scale_fill_manual(values = c("Blue" = "lightblue", "Red" = "indianred")) +
+  theme_minimal() +
+  labs(x = "Experience difference", y = "Win proportion")
+
+# similar yet not so strong tendency could be observed in the case of fighting experience
+
+```
+
+## Statistical modelling
+
+### Offense vs. Defense
+
+```{r}
+#Building the model for offense
+
+model_offense <- lm(win_rate ~ sig_str_landed + knockdown_avg + takedown_avg + submission_avg,
+                    data = eligible_athletes)
+
+summary(model_offense)
+
+# All four predictors are significant, with takedown_avg having the strongest t value. However the model has a low explanatory value based on the R-squared.
+
+model_defense <- lm(win_rate ~ sig_str_absorbed + sig_str_defense + takedown_defense,
+                    data = eligible_athletes)
+
+summary(model_defense)
+
+# Only 2 significant predictors, with takedown defense being the strongest. Similarly low explanatory value.
+
+# Some observations were removed so let's adjust the models to the same sample.
+
+offdef_model_data <- eligible_athletes %>%
+  select(win_rate, sig_str_landed, sig_str_absorbed, sig_str_defense, takedown_avg, takedown_defense, submission_avg, knockdown_avg) %>%
+  drop_na()
+
+nrow(offdef_model_data)
+
+model_offense <- lm(win_rate ~ sig_str_landed + knockdown_avg + takedown_avg + submission_avg,
+                    data = offdef_model_data)
+
+model_defense <- lm(win_rate ~ sig_str_absorbed + sig_str_defense + takedown_defense,
+                    data = offdef_model_data)
+
+summary(model_offense)
+summary(model_defense)
+
+# In the case of adjusted same sample the two models seem to have the same tendency, with the offense model working slightly better. 
+
+```
+
+
+```{r}
+
+# Let's build a combined model
+
+offdef_model_combined <- lm(win_rate ~ sig_str_landed + knockdown_avg + takedown_avg + submission_avg + takedown_defense + sig_str_absorbed + sig_str_defense,
+                    data = offdef_model_data)
+
+summary(offdef_model_combined)
+
+# Similar results with slightly higher explanatory value. Let's look at the changes in each model
+
+anova(model_defense, offdef_model_combined)
+anova(model_offense, offdef_model_combined)
+
+#Based on the ANOVA results, the combined model provides a significantly better fit, with a still relatively low explanatory value.
+
+```
+
+```{r}
+#Model diagnostics
+
+plot(offdef_model_combined)
+
+library(car)
+
+vif(offdef_model_combined)
+
+# Residuals are approximately normally distributed,with some deviations at the tails. The plots suggest some deviations from linearity and potentially constant residual variance. All VIF values are below 2, indicating no problematic multicollineraty. 
+```
+
+
+### Fighting style and success
+
+```{r}
+# Building the model for fighting style and style groups.
+
+model_fighting_style <- lm(win_rate ~ fighting_style,
+                           data = eligible_athletes)
+
+summary(model_fighting_style)
+
+model_style_group <- lm(win_rate ~ style_group,
+                        data = eligible_athletes)
+
+summary(model_style_group)
+
+# Based on the different models there is significant correlation between fighting style and success however the explanatory value is very low.
+
+```
+
+```{r}
+# model diagnostics
+
+plot(model_fighting_style)
+
+plot(model_style_group)
+
+# The diagnostic plots of both models suggest that the assumption of normality and homoscedasticity is acceptable. Some observations have a higher leverage in the original fighting style model because of the small number of samples. 
+```
+
+
+### Youth vs. Experience
+
+```{r}
+# Building the model -> first a binary conversion
+
+#AUTHOR'S NOTE: As I tried to solve how to build this model I realised it is beyond my capacities so I used ChatGPT 6.2 to help me with this task.
+
+clean_ultimate <- clean_ultimate %>%
+  mutate(red_win = if_else(winner == "Red", 1, 0))
+
+model_youthvsexperience <- glm(red_win ~ age_dif + experience_dif,
+                               data = clean_ultimate,
+                               family = binomial)
+
+summary(model_youthvsexperience)
+
+exp(coef(model_youthvsexperience))
+
+1 - (model_youthvsexperience$deviance /
+       model_youthvsexperience$null.deviance)
+
+model_age <- glm(red_win ~ age_dif,
+                 data = clean_ultimate,
+                 family = binomial)
+
+summary(model_age)
+
+exp(coef(model_age))
+
+1 - (model_age$deviance /
+       model_age$null.deviance)
+
+anova(model_age, model_youthvsexperience, test = "Chisq")
+
+# Age is a significant predictor of winning. For each additional year of age difference, the odds of the fighter in the red corner to win is decreasing by 7%. Since the simple model is not significantly different from the complex one, it is preferably used.
+
+```
+
+```{r}
+
+#model diagnostics
+
+plot(model_age, which = 4)
+
+# Cook's distance suggest there are no extreme outliers.
+
+car::crPlots(model_age)
+
+# The component + residual plot suggests that the assumption of logit-linearity is reasonably satisfied.
+
+```
+
+## Discussion and Conclusion
+
+### RQ1. Does offense or defense matter more for a successful career?
+
+Both offensive and defensive skills seem to play a role in the success of a fighter. Although the offensive model performed slightly better, the combined model was significantly better than both individual models. Interestingly, takedown average was one of the strongest predictors of success.
+
+### RQ2. Can fighting styles be connected to success?
+
+Fighting style can be connected to success, as fighters in the grappling and MMA groups had significantly higher win rates than freestyle fighters. However, the low explanatory power of the models suggests that fighting style alone is not a strong predictor of success.
+
+### RQ3. Does youth or experience matter more for winning a fight?
+
+Younger fighters tend to have better odds of winning. Interestingly, experience was not a significant predictor after controlling for age difference. Therefore, the simpler model was preferred.
+
+### Limitations
+
+More than half of the fighting style values were missing, and the categorisation of fighting styles might not always be accurate. Furthermore, the independence of observations cannot be guaranteed, as the same fighters appear in multiple fights.
+
+### Overall Conclusion
+
+Although several factors connected to success in MMA could be identified, all models had relatively low explanatory power. Success in MMA seems to be a complex phenomenon that cannot be explained by a few variables alone. Further analysis could explore how different fighting styles perform against each other.
+
+#### General feedback on the course
+
+It was interesting to delve into the unknown and to use software I had never used before. Overall, the Canvas course was well organised and, apart from some minor inconveniences, DataCamp proved to be rather useful. For me, it was hard to understand some of the statistical procedures, as this was my first formal course in this field. I aimed to solve everything on my own, but sometimes it was frustrating when I could not find the solution. I minimised the use of AI, but avoiding it entirely would have been difficult. Also, it was hard to adapt to the limited number of sessions, as I was either teaching or attending a research group meeting during the two live coding sessions. It would have been nice to have an opportunity to catch up on these sessions. On the other hand, I managed to watch some of the recommended live coding videos available on Canvas, which also helped me. Overall, I found the course useful, and it was nice to do the final project using a dataset of a sport that I am genuinely interested in. Thank you!
